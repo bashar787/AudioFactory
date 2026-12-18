@@ -31,7 +31,6 @@ import java.security.cert.X509Certificate
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 import javax.security.auth.x500.X500Principal
 
 class MainActivity : Activity() {
@@ -163,51 +162,6 @@ class MainActivity : Activity() {
         runOnUiThread { logView.append(s + "\n\n") }
     }
 
-    private fun manifest(pkg: String, label: String, vc: Int): ByteArray {
-        val a = true
-        val root = Axml.El(
-            "manifest",
-            listOf(
-                Axml.Attr("versionCode", a, Axml.INT, vc),
-                Axml.Attr("versionName", a, Axml.STR, "1.$vc"),
-                Axml.Attr("package", false, Axml.STR, pkg)
-            ),
-            listOf(
-                Axml.El(
-                    "uses-sdk",
-                    listOf(
-                        Axml.Attr("minSdkVersion", a, Axml.INT, 24),
-                        Axml.Attr("targetSdkVersion", a, Axml.INT, 34)
-                    )
-                ),
-                Axml.El(
-                    "application",
-                    listOf(Axml.Attr("label", a, Axml.STR, label)),
-                    listOf(
-                        Axml.El(
-                            "activity",
-                            listOf(
-                                Axml.Attr("name", a, Axml.STR, "com.audiofactory.template.PlayerActivity"),
-                                Axml.Attr("exported", a, Axml.BOOL, true)
-                            ),
-                            listOf(
-                                Axml.El(
-                                    "intent-filter",
-                                    emptyList(),
-                                    listOf(
-                                        Axml.El("action", listOf(Axml.Attr("name", a, Axml.STR, "android.intent.action.MAIN"))),
-                                        Axml.El("category", listOf(Axml.Attr("name", a, Axml.STR, "android.intent.category.LAUNCHER")))
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
-        return Axml.build(root)
-    }
-
     private fun signerConfig(alias: String): ApkSigner.SignerConfig {
         val ks = KeyStore.getInstance("AndroidKeyStore")
         ks.load(null)
@@ -268,47 +222,53 @@ class MainActivity : Activity() {
             }
             log("   Audio: $audioName, ${audioSize / 1024} KB")
 
-            log("2) Manifest for $pkg version $vc, code from the separate template")
-            val mf = manifest(pkg, label, vc)
+            log("2) Patching the template's own manifest for $pkg version $vc")
             assets.open("template.apk").use { i ->
                 tf.outputStream().use { o -> i.copyTo(o) }
             }
-            var dexCount = 0
+            var mfBytes: ByteArray? = null
+            ZipFile(tf).use { z ->
+                val me = z.getEntry("AndroidManifest.xml")
+                if (me != null) mfBytes = z.getInputStream(me).use { it.readBytes() }
+            }
+            val src = mfBytes
+            if (src == null) {
+                log("FAILED: no manifest in the template")
+                return
+            }
+            val pr = ManifestPatcher.patch(src, pkg, label, vc, "1.$vc")
+            log("   ${pr.oldPackage} -> $pkg, strings changed: ${pr.changed}")
+
+            val cfg = "Built on-device by Audio App Factory\nversion $vc\ndevice ${Build.MODEL}\naudio $audioName (${audioSize / 1024} KB)\ntime ${java.util.Date()}"
+            var copied = 0
             var dexBytes = 0L
-            ZipOutputStream(FileOutputStream(unsigned)).use { zos ->
-                zos.putNextEntry(ZipEntry("AndroidManifest.xml"))
-                zos.write(mf)
-                zos.closeEntry()
+            var arscKb = -1L
+            AlignedZip(unsigned).use { out ->
+                out.addDeflated("AndroidManifest.xml") { it.write(pr.bytes) }
                 ZipFile(tf).use { z ->
                     for (e in z.entries().asSequence()) {
-                        if (Regex("classes\\d*\\.dex").matches(e.name)) {
-                            zos.putNextEntry(ZipEntry(e.name))
-                            z.getInputStream(e).use { it.copyTo(zos) }
-                            zos.closeEntry()
-                            dexCount++
-                            dexBytes += e.size
+                        val n = e.name
+                        if (e.isDirectory || n == "AndroidManifest.xml" || n.startsWith("META-INF/")) continue
+                        if (e.method == ZipEntry.STORED) {
+                            out.addStored(n, e.size, e.crc) { o -> z.getInputStream(e).use { it.copyTo(o) } }
+                        } else {
+                            out.addDeflated(n) { o -> z.getInputStream(e).use { it.copyTo(o) } }
                         }
+                        copied++
+                        if (n.endsWith(".dex")) dexBytes += e.size
+                        if (n == "resources.arsc") arscKb = e.size / 1024
                     }
                 }
-                val cfg = "Built on-device by Audio App Factory\nversion $vc\ndevice ${Build.MODEL}\naudio $audioName (${audioSize / 1024} KB)\ntime ${java.util.Date()}"
-                zos.putNextEntry(ZipEntry("assets/config.txt"))
-                zos.write(cfg.toByteArray())
-                zos.closeEntry()
-
-                val ae = ZipEntry("assets/audio/track.mp3")
-                ae.method = ZipEntry.STORED
-                ae.size = audioSize
-                ae.compressedSize = audioSize
-                ae.crc = crc.value
-                zos.putNextEntry(ae)
-                tmp.inputStream().use { it.copyTo(zos) }
-                zos.closeEntry()
+                out.addDeflated("assets/config.txt") { it.write(cfg.toByteArray()) }
+                out.addStored("assets/audio/track.mp3", audioSize, crc.value) { o ->
+                    tmp.inputStream().use { it.copyTo(o) }
+                }
             }
             tmp.delete()
             tf.delete()
-            log("3) Unsigned APK: ${unsigned.length() / 1024} KB. Template code: ${dexBytes / 1024} KB in $dexCount dex file(s)")
-            if (dexCount == 0) {
-                log("FAILED: no dex found in the template")
+            log("3) Unsigned APK: ${unsigned.length() / 1024} KB. Copied $copied template files; code ${dexBytes / 1024} KB; resources.arsc ${if (arscKb >= 0) "$arscKb KB" else "MISSING"}")
+            if (dexBytes == 0L) {
+                log("FAILED: no code found in the template")
                 return
             }
 
