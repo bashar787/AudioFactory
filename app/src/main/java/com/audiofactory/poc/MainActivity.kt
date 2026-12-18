@@ -230,6 +230,7 @@ class MainActivity : Activity() {
 
     private fun buildAll(suffix: String, label: String, uri: Uri) {
         val tmp = File(filesDir, "audio-tmp.bin")
+        val tf = File(filesDir, "template.apk")
         val unsigned = File(filesDir, "gen-unsigned.apk")
         val signed = File(filesDir, "gen-signed.apk")
         try {
@@ -237,6 +238,7 @@ class MainActivity : Activity() {
             val prefs = getSharedPreferences("poc", MODE_PRIVATE)
             val vc = prefs.getInt("vc_$pkg", 0) + 1
             tmp.delete()
+            tf.delete()
             unsigned.delete()
             signed.delete()
 
@@ -266,20 +268,25 @@ class MainActivity : Activity() {
             }
             log("   Audio: $audioName, ${audioSize / 1024} KB")
 
-            log("2) Manifest for $pkg version $vc")
-            val mf = manifest(pkg, "$label $vc", vc)
+            log("2) Manifest for $pkg version $vc, code from the separate template")
+            val mf = manifest(pkg, label, vc)
+            assets.open("template.apk").use { i ->
+                tf.outputStream().use { o -> i.copyTo(o) }
+            }
             var dexCount = 0
+            var dexBytes = 0L
             ZipOutputStream(FileOutputStream(unsigned)).use { zos ->
                 zos.putNextEntry(ZipEntry("AndroidManifest.xml"))
                 zos.write(mf)
                 zos.closeEntry()
-                ZipFile(applicationInfo.sourceDir).use { z ->
+                ZipFile(tf).use { z ->
                     for (e in z.entries().asSequence()) {
                         if (Regex("classes\\d*\\.dex").matches(e.name)) {
                             zos.putNextEntry(ZipEntry(e.name))
                             z.getInputStream(e).use { it.copyTo(zos) }
                             zos.closeEntry()
                             dexCount++
+                            dexBytes += e.size
                         }
                     }
                 }
@@ -298,9 +305,10 @@ class MainActivity : Activity() {
                 zos.closeEntry()
             }
             tmp.delete()
-            log("3) Unsigned APK: ${unsigned.length() / 1024} KB, dex files: $dexCount")
+            tf.delete()
+            log("3) Unsigned APK: ${unsigned.length() / 1024} KB. Template code: ${dexBytes / 1024} KB in $dexCount dex file(s)")
             if (dexCount == 0) {
-                log("FAILED: no dex found")
+                log("FAILED: no dex found in the template")
                 return
             }
 
@@ -328,6 +336,7 @@ class MainActivity : Activity() {
             log("FAILED: $t\n" + t.stackTrace.take(6).joinToString("\n"))
         } finally {
             tmp.delete()
+            tf.delete()
         }
     }
 
