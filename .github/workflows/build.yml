@@ -15,10 +15,60 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      - run: gradle :template:assembleDebug --no-daemon
+      - name: Prepare template files
+        run: |
+          rm -f template/src/main/res/drawable/ic_launcher.xml
+          rm -f template/src/main/java/com/audiofactory/template/PlayerActivity.java
+          rm -f template/src/main/java/com/audiofactory/template/PlayerActivity.kt
+          rm -f app/src/main/java/com/audiofactory/template/PlayerActivity.kt
+          mkdir -p template/src/main/res/drawable-nodpi
+          python3 - <<'EOF'
+          import zlib, struct
+          W = H = 192
+          R = 44
+          T = [(70, 52), (70, 140), (146, 96)]
+          G = (11, 110, 79)
+          Y = (242, 193, 78)
+          def rr(x, y):
+              cx = min(max(x, R), W - R)
+              cy = min(max(y, R), H - R)
+              return (x - cx) ** 2 + (y - cy) ** 2 <= R * R
+          def tri(x, y):
+              def s(a, b, c):
+                  return (a[0] - c[0]) * (b[1] - c[1]) - (b[0] - c[0]) * (a[1] - c[1])
+              p = (x, y)
+              d = [s(p, T[0], T[1]), s(p, T[1], T[2]), s(p, T[2], T[0])]
+              return not (any(v < 0 for v in d) and any(v > 0 for v in d))
+          raw = bytearray()
+          N = 3
+          for y in range(H):
+              raw.append(0)
+              for x in range(W):
+                  a = r = g = b = 0
+                  for sy in range(N):
+                      for sx in range(N):
+                          px = x + (sx + 0.5) / N
+                          py = y + (sy + 0.5) / N
+                          if rr(px, py):
+                              c = Y if tri(px, py) else G
+                              a += 255
+                              r += c[0] * 255
+                              g += c[1] * 255
+                              b += c[2] * 255
+                  if a == 0:
+                      raw += bytes([0, 0, 0, 0])
+                  else:
+                      raw += bytes([round(r / a), round(g / a), round(b / a), round(a / (N * N))])
+          def ch(t, d):
+              c = struct.pack('>I', len(d)) + t + d
+              return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+          png = b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 6, 0, 0, 0)) + ch(b'IDAT', zlib.compress(bytes(raw), 9)) + ch(b'IEND', b'')
+          open('template/src/main/res/drawable-nodpi/ic_launcher.png', 'wb').write(png)
+          EOF
+      - run: gradle :template:assembleRelease --no-daemon
       - run: |
           mkdir -p app/src/main/assets
-          cp template/build/outputs/apk/debug/template-debug.apk app/src/main/assets/template.apk
+          cp template/build/outputs/apk/release/template-release.apk app/src/main/assets/template.apk
           ls -l app/src/main/assets
       - run: gradle :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
