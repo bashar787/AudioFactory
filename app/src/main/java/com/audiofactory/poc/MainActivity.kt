@@ -54,6 +54,7 @@ class MainActivity : Activity() {
         }
         window.decorView.systemUiVisibility = f
 
+        val prefs = getSharedPreferences("factory", MODE_PRIVATE)
         val sv = ScrollView(this)
         sv.setBackgroundColor(Th.bg)
         sv.layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -63,13 +64,21 @@ class MainActivity : Activity() {
 
         val head = hrow()
         head.addView(tv("مصنع التطبيقات الصوتية", 22f, Th.text, true), lp(w = 0, weight = 1f))
+        head.addView(mini("دليل") { Help.dialog(this) })
         head.addView(btn(if (Th.dark) "الوضع الفاتح" else "الوضع الداكن", false) {
             val d = !Th.dark
-            getSharedPreferences("factory", MODE_PRIVATE).edit().putBoolean("dark", d).apply()
+            prefs.edit().putBoolean("dark", d).apply()
             Th.dark = d
             render()
         })
         col.addView(head, lp())
+
+        if (!prefs.getBoolean("help_hidden", false)) {
+            col.addView(Help.helpCard(this) {
+                prefs.edit().putBoolean("help_hidden", true).apply()
+                render()
+            }, lp(t = dp(14)))
+        }
 
         val ps = repo.list()
         var files = 0
