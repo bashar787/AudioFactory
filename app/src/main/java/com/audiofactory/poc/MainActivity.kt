@@ -1,7 +1,9 @@
 package com.audiofactory.poc
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -13,6 +15,7 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var repo: Repo
+    private var prog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,12 +28,20 @@ class MainActivity : Activity() {
         render()
     }
 
+    private fun toast(s: String) {
+        runOnUiThread { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
+    }
+
     private fun stat(label: String, value: String): LinearLayout {
         val c = card()
         c.gravity = Gravity.CENTER
         c.addView(tv(value, 18f, Th.accent, true))
         c.addView(tv(label, 11f, Th.sub))
         return c
+    }
+
+    private fun open(cls: Class<*>, id: String) {
+        startActivity(Intent(this, cls).putExtra("id", id))
     }
 
     private fun render() {
@@ -79,12 +90,15 @@ class MainActivity : Activity() {
         r2.addView(stat("المساحة الحرة", fmtSize(filesDir.usableSpace)), lp(w = 0, weight = 1f))
         col.addView(r2, lp(t = dp(8)))
 
-        col.addView(btn("إنشاء تطبيق جديد") {
+        val acts = hrow()
+        acts.addView(btn("إنشاء تطبيق جديد") {
             askText("اسم التطبيق", "") { n ->
                 val p = repo.create(n)
-                startActivity(Intent(this, ProjectActivity::class.java).putExtra("id", p.id))
+                open(ProjectActivity::class.java, p.id)
             }
-        }, lp(t = dp(16)))
+        }, lp(w = 0, weight = 1f, e = dp(8)))
+        acts.addView(btn("استيراد نسخة احتياطية", false) { pickBackup() }, lp(w = 0, weight = 1f))
+        col.addView(acts, lp(t = dp(16)))
 
         col.addView(tv("مشاريعي", 17f, Th.text, true), lp(t = dp(20), b = dp(6)))
         if (ps.isEmpty()) {
@@ -96,20 +110,22 @@ class MainActivity : Activity() {
             val sub = "${p.tracks.size} ملف · ${fmtSize(repo.size(p))} · بُني ${p.builds} مرة"
             c.addView(tv(sub, 12f, Th.sub), lp(t = dp(2)))
             c.addView(tv(p.pkg, 11f, Th.sub), lp(t = dp(2)))
-            c.setOnClickListener {
-                startActivity(Intent(this, ProjectActivity::class.java).putExtra("id", p.id))
-            }
+            val row = hrow()
+            row.addView(mini("فتح") { open(ProjectActivity::class.java, p.id) })
+            row.addView(mini("المصمم") { open(DesignActivity::class.java, p.id) })
+            row.addView(mini("الصوت") { open(AudioActivity::class.java, p.id) })
+            row.addView(mini("الأمان والسجل") { open(ToolsActivity::class.java, p.id) })
+            c.addView(row, lp(t = dp(4)))
+            c.setOnClickListener { open(ProjectActivity::class.java, p.id) }
             c.setOnLongClickListener {
                 val pm = PopupMenu(this, c)
-                pm.menu.add(0, 1, 0, "فتح")
-                pm.menu.add(0, 2, 1, "نسخ المشروع")
-                pm.menu.add(0, 3, 2, "حذف")
+                pm.menu.add(0, 2, 0, "نسخ المشروع")
+                pm.menu.add(0, 3, 1, "حذف")
                 pm.setOnMenuItemClickListener { mi ->
                     when (mi.itemId) {
-                        1 -> startActivity(Intent(this, ProjectActivity::class.java).putExtra("id", p.id))
                         2 -> {
                             if (repo.duplicate(p.id) != null) render()
-                            else Toast.makeText(this, "تعذّر النسخ", Toast.LENGTH_SHORT).show()
+                            else toast("تعذّر النسخ")
                         }
                         3 -> confirm("حذف المشروع «${p.appName}» وكل ملفاته ومفتاح توقيعه؟ لن تستطيع بعدها تحديث تطبيقاته المثبّتة.") {
                             repo.delete(p.id)
@@ -125,5 +141,66 @@ class MainActivity : Activity() {
         }
         col.addView(tv("اضغط مطوّلاً على المشروع للنسخ أو الحذف", 12f, Th.sub), lp(t = dp(12)))
         setContentView(sv)
+    }
+
+    private fun pickBackup() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        startActivityForResult(i, 88)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
+        super.onActivityResult(rc, res, data)
+        if (rc == 88 && res == RESULT_OK) {
+            val u = data?.data ?: return
+            val pk = Backup.peek(this, u)
+            if (pk == null) {
+                toast("هذا الملف ليس نسخة احتياطية صالحة")
+                return
+            }
+            if (repo.load(pk.first) != null) {
+                confirm("المشروع «${pk.second}» موجود. استبداله بالنسخة الاحتياطية؟") { runRestore(u) }
+            } else {
+                runRestore(u)
+            }
+        }
+    }
+
+    private fun runRestore(u: Uri) {
+        val t = tv("جارٍ الاستعادة...")
+        t.setPadding(dp(24), dp(20), dp(24), dp(20))
+        prog = dlg().setView(t).setCancelable(false).show()
+        Thread {
+            val r = try {
+                Backup.restore(this, repo, u) { s -> runOnUiThread { t.text = "جارٍ الاستعادة...\n$s" } }
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                prog?.dismiss()
+                prog = null
+                if (r == null) {
+                    toast("فشلت الاستعادة")
+                } else {
+                    toast("تمت استعادة المشروع «${r.proj.appName}»")
+                    render()
+                    if (r.key != null) importKey(r)
+                }
+            }
+        }.start()
+    }
+
+    private fun importKey(r: Backup.Restored) {
+        askPass("كلمة مرور مفتاح التوقيع", false) { pw ->
+            val e = KeyVault.importEncrypted(this, r.proj.id, r.key!!, pw)
+            if (e == null) {
+                toast("تم استيراد مفتاح التوقيع")
+            } else {
+                toast(e)
+                importKey(r)
+            }
+        }
     }
 }
