@@ -37,4 +37,3 @@
             android:grantUriPermissions="true" />
     </application>
 </manifest>
-</manifest>
