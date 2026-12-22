@@ -68,6 +68,12 @@ public class MainActivity extends Activity {
         return U.dp(this, v);
     }
 
+    private int radiusPx(int px) {
+        if (g.coverShape.equals("circle")) return px / 2;
+        if (g.coverShape.equals("square")) return 0;
+        return Math.max(dp(6), dp(g.corner) / 2);
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -90,14 +96,23 @@ public class MainActivity extends Activity {
         buildUi();
     }
 
+    private boolean secOn(String k) {
+        switch (k) {
+            case "all": return g.secAll;
+            case "cats": return g.secCats && !g.cats.isEmpty();
+            case "recent": return g.secRecent;
+            case "fav": return g.secFav;
+            case "most": return g.secMost;
+            case "lists": return g.secLists;
+            default: return false;
+        }
+    }
+
     private List<String[]> tabsDef() {
         List<String[]> t = new ArrayList<>();
-        if (g.secAll) t.add(new String[]{"all", U.T("all")});
-        if (g.secCats && !g.cats.isEmpty()) t.add(new String[]{"cats", U.T("cats")});
-        if (g.secRecent) t.add(new String[]{"recent", U.T("recent")});
-        if (g.secFav) t.add(new String[]{"fav", U.T("fav")});
-        if (g.secMost) t.add(new String[]{"most", U.T("most")});
-        if (g.secLists) t.add(new String[]{"lists", U.T("lists")});
+        for (String k : g.order) {
+            if (secOn(k)) t.add(new String[]{k, U.T(k)});
+        }
         return t;
     }
 
@@ -110,7 +125,7 @@ public class MainActivity extends Activity {
                 ImageView bi = new ImageView(this);
                 bi.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 bi.setImageBitmap(bgb);
-                bi.setAlpha(0.18f);
+                bi.setAlpha(g.bgAlpha);
                 frame.addView(bi, new FrameLayout.LayoutParams(MP, MP));
             }
         }
@@ -151,15 +166,18 @@ public class MainActivity extends Activity {
         render();
     }
 
-    private ImageView coverView(String path, int sizeDp, int radiusDp) {
+    private ImageView coverViewPx(String path, int px, int radius) {
         ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        int px = dp(sizeDp);
         Bitmap b = Art.load(this, path, px * 2);
         iv.setImageBitmap(b != null ? b : Art.placeholder(128, g.surface, g.primary));
-        U.round(iv, dp(radiusDp));
+        U.round(iv, radius);
         iv.setLayoutParams(new LinearLayout.LayoutParams(px, px));
         return iv;
+    }
+
+    private ImageView coverView(String path, int sizeDp, int radiusDp) {
+        return coverViewPx(path, dp(sizeDp), dp(radiusDp));
     }
 
     private void renderTabs() {
@@ -314,7 +332,8 @@ public class MainActivity extends Activity {
     private void addRow(final List<Config.Track> items, final int i) {
         final Config.Track t = items.get(i);
         LinearLayout row = card();
-        row.addView(coverView(g.coverOf(t), 48, Math.max(6, g.corner / 2)));
+        int sz = dp(g.rowCover());
+        row.addView(coverViewPx(g.coverOf(t), sz, radiusPx(sz)));
         LinearLayout col = twoLines(t.title, !t.artist.isEmpty() ? t.artist : catName(t));
         row.addView(col, new LinearLayout.LayoutParams(0, WC, 1f));
         titles.put(t.id, (TextView) col.getTag());
@@ -353,11 +372,16 @@ public class MainActivity extends Activity {
             addMsg(U.T("empty"));
             return;
         }
+        if (g.catStyle.equals("grid")) {
+            renderCatsGrid();
+            return;
+        }
         for (final Config.Cat c : g.cats) {
             int n = 0;
             for (Config.Track t : g.tracks) if (c.id.equals(t.cat)) n++;
             LinearLayout row = card();
-            row.addView(coverView(c.cover, 56, Math.max(8, g.corner / 2)));
+            int sz = dp(56);
+            row.addView(coverViewPx(c.cover, sz, radiusPx(sz)));
             String sub = c.desc.isEmpty() ? n + " " + U.T("tracks") : c.desc + " · " + n;
             row.addView(twoLines(c.name, sub), new LinearLayout.LayoutParams(0, WC, 1f));
             row.setOnClickListener(v -> {
@@ -365,6 +389,47 @@ public class MainActivity extends Activity {
                 render();
             });
             addCard(row);
+        }
+    }
+
+    private void renderCatsGrid() {
+        int w = getResources().getDisplayMetrics().widthPixels;
+        int gap = dp(8), side = dp(12);
+        int cell = (w - 2 * side - gap) / 2;
+        int cover = cell - dp(20);
+        LinearLayout row = null;
+        for (int i = 0; i < g.cats.size(); i++) {
+            final Config.Cat c = g.cats.get(i);
+            if (i % 2 == 0) {
+                row = new LinearLayout(this);
+                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(MP, WC);
+                rl.setMargins(side, dp(4), side, dp(4));
+                list.addView(row, rl);
+            }
+            int n = 0;
+            for (Config.Track t : g.tracks) if (c.id.equals(t.cat)) n++;
+            LinearLayout cv = new LinearLayout(this);
+            cv.setOrientation(LinearLayout.VERTICAL);
+            cv.setGravity(Gravity.CENTER_HORIZONTAL);
+            cv.setPadding(dp(10), dp(10), dp(10), dp(10));
+            cv.setBackground(U.rect(g.surface, dp(g.corner)));
+            cv.addView(coverViewPx(c.cover, cover, radiusPx(cover)));
+            TextView nm = U.text(this, c.name, 15, g.text, true);
+            nm.setGravity(Gravity.CENTER);
+            nm.setMaxLines(2);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            nm.setPadding(0, dp(8), 0, 0);
+            TextView ct = U.text(this, n + " " + U.T("tracks"), 12, g.textSub, false);
+            ct.setGravity(Gravity.CENTER);
+            cv.addView(nm, new LinearLayout.LayoutParams(MP, WC));
+            cv.addView(ct, new LinearLayout.LayoutParams(MP, WC));
+            cv.setOnClickListener(v -> {
+                catFilter = c.id;
+                render();
+            });
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(cell, WC);
+            if (i % 2 == 1) cl.setMarginStart(gap);
+            row.addView(cv, cl);
         }
     }
 
@@ -381,7 +446,8 @@ public class MainActivity extends Activity {
         addCard(add);
         for (final Store.PL p : st.playlists()) {
             LinearLayout row = card();
-            row.addView(coverView(null, 48, Math.max(6, g.corner / 2)));
+            int sz = dp(48);
+            row.addView(coverViewPx(null, sz, radiusPx(sz)));
             row.addView(twoLines(p.name, p.n + " " + U.T("tracks")), new LinearLayout.LayoutParams(0, WC, 1f));
             row.setOnClickListener(v -> {
                 plFilter = p.id;
@@ -436,7 +502,11 @@ public class MainActivity extends Activity {
     private void updateMini() {
         if (ctl == null) return;
         MediaItem m = ctl.getCurrentMediaItem();
-        if (m == null) {
+        if (m != null) {
+            curId = m.mediaId;
+            highlight(curId);
+        }
+        if (m == null || !g.showMini) {
             mini.setVisibility(View.GONE);
             return;
         }
@@ -450,8 +520,6 @@ public class MainActivity extends Activity {
             Bitmap b = Art.load(this, t == null ? null : g.coverOf(t), dp(84));
             miniCover.setImageBitmap(b != null ? b : Art.placeholder(128, g.bg, g.primary));
         }
-        curId = m.mediaId;
-        highlight(curId);
     }
 
     private void playQueue(List<Config.Track> items, final int index) {
