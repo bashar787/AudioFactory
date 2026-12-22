@@ -26,10 +26,15 @@
             android:name=".ToolsActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode" />
+        <activity
+            android:name=".DesignActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode" />
         <provider
             android:name=".ShareProvider"
             android:authorities="com.audiofactory.poc.share"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>
+</manifest>
 </manifest>
