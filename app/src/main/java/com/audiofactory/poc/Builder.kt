@@ -8,52 +8,13 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import com.android.apksig.ApkSigner
 import com.android.apksig.ApkVerifier
 import java.io.File
 import java.io.FileNotFoundException
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.cert.X509Certificate
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import javax.security.auth.x500.X500Principal
-
-object Keys {
-    fun signer(alias: String): ApkSigner.SignerConfig {
-        val ks = KeyStore.getInstance("AndroidKeyStore")
-        ks.load(null)
-        if (!ks.containsAlias(alias)) {
-            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
-            kpg.initialize(
-                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                    .setDigests(KeyProperties.DIGEST_SHA256)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
-                    .setKeySize(2048)
-                    .setCertificateSubject(X500Principal("CN=$alias"))
-                    .build()
-            )
-            kpg.generateKeyPair()
-        }
-        val key = ks.getKey(alias, null) as PrivateKey
-        val chain = ks.getCertificateChain(alias).map { it as X509Certificate }
-        return ApkSigner.SignerConfig.Builder("CERT", key, chain).build()
-    }
-
-    fun delete(alias: String) {
-        try {
-            val ks = KeyStore.getInstance("AndroidKeyStore")
-            ks.load(null)
-            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
-        } catch (e: Exception) {
-            // ignore
-        }
-    }
-}
 
 object Tpl {
     fun file(ctx: Context): File {
@@ -74,6 +35,30 @@ object ApkBuilder {
     class Result(val file: File?, val error: String?)
 
     fun build(ctx: Context, repo: Repo, p: Proj, log: (String) -> Unit): Result {
+        val sb = StringBuilder()
+        sb.append(java.util.Date().toString()).append('\n')
+        val r = execute(ctx, repo, p) { s ->
+            sb.append(s).append('\n')
+            log(s)
+        }
+        if (r.error != null) sb.append("فشل: ").append(r.error).append('\n')
+        writeLog(repo, p, sb, r.error == null)
+        return r
+    }
+
+    private fun writeLog(repo: Repo, p: Proj, sb: StringBuilder, ok: Boolean) {
+        try {
+            val d = File(repo.dir(p.id), "logs")
+            d.mkdirs()
+            val ts = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+            File(d, "build-$ts-${if (ok) "ok" else "fail"}.txt").writeText(sb.toString())
+            d.listFiles()?.sortedByDescending { it.name }?.drop(20)?.forEach { it.delete() }
+        } catch (e: Exception) {
+            // logging is best effort
+        }
+    }
+
+    private fun execute(ctx: Context, repo: Repo, p: Proj, log: (String) -> Unit): Result {
         val pdir = repo.dir(p.id)
         val unsigned = File(ctx.filesDir, "unsigned.tmp")
         val signedTmp = File(ctx.filesDir, "signed.tmp")
@@ -166,7 +151,7 @@ object ApkBuilder {
 
             log("3) التوقيع (v2) بمفتاح هذا المشروع")
             signedTmp.delete()
-            ApkSigner.Builder(listOf(Keys.signer("audiofactory_" + p.id)))
+            ApkSigner.Builder(listOf(KeyVault.signer(ctx, p.id)))
                 .setInputApk(unsigned)
                 .setOutputApk(signedTmp)
                 .setMinSdkVersion(24)
