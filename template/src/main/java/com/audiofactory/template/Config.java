@@ -28,6 +28,10 @@ final class Config {
     boolean rtl = true, dark = true;
     int primary, accent, bg, surface, text, textSub, corner = 16;
     boolean secAll = true, secCats = true, secRecent = true, secFav = true, secMost = true, secLists = true;
+    String catStyle = "list", rowSize = "normal", coverShape = "rounded", playBtn = "circle";
+    boolean showMini = true, pSpeed = true, pSleep = true, pShuffle = true, pRepeat = true, pFav = true, pAdd = true;
+    float bgAlpha = 0.18f;
+    final List<String> order = new ArrayList<>();
     final List<Cat> cats = new ArrayList<>();
     final List<Track> tracks = new ArrayList<>();
     final Map<String, Track> byId = new HashMap<>();
@@ -60,6 +64,12 @@ final class Config {
         Cat k = catById.get(t.cat);
         if (k != null && !k.cover.isEmpty()) return k.cover;
         return logo.isEmpty() ? null : logo;
+    }
+
+    int rowCover() {
+        if (rowSize.equals("compact")) return 40;
+        if (rowSize.equals("large")) return 64;
+        return 48;
     }
 
     static Config load(Context c) {
@@ -121,6 +131,35 @@ final class Config {
             g.secFav = s.optBoolean("fav", true);
             g.secMost = s.optBoolean("most", true);
             g.secLists = s.optBoolean("lists", true);
+        }
+
+        JSONObject lay = o.optJSONObject("layout");
+        if (lay != null) {
+            g.catStyle = lay.optString("catStyle", "list");
+            g.rowSize = lay.optString("rowSize", "normal");
+            g.coverShape = lay.optString("coverShape", "rounded");
+            g.showMini = lay.optBoolean("mini", true);
+            g.bgAlpha = (float) Math.max(0.0, Math.min(0.8, lay.optDouble("bgAlpha", 0.18)));
+            JSONArray oa = lay.optJSONArray("order");
+            if (oa != null) {
+                for (int i = 0; i < oa.length(); i++) {
+                    String k = oa.optString(i, "");
+                    if (!k.isEmpty() && !g.order.contains(k)) g.order.add(k);
+                }
+            }
+        }
+        String[] all = {"all", "cats", "recent", "fav", "most", "lists"};
+        for (String k : all) if (!g.order.contains(k)) g.order.add(k);
+
+        JSONObject pl = o.optJSONObject("player");
+        if (pl != null) {
+            g.pSpeed = pl.optBoolean("speed", true);
+            g.pSleep = pl.optBoolean("sleep", true);
+            g.pShuffle = pl.optBoolean("shuffle", true);
+            g.pRepeat = pl.optBoolean("repeat", true);
+            g.pFav = pl.optBoolean("fav", true);
+            g.pAdd = pl.optBoolean("add", true);
+            g.playBtn = pl.optString("playBtn", "circle");
         }
 
         JSONArray ca = o.optJSONArray("categories");
