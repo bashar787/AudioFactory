@@ -116,7 +116,8 @@ public class NowPlayingActivity extends Activity {
         int cs = Math.min(w - dp(64), dp(340));
         cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        U.round(cover, dp(24));
+        int rad = g.coverShape.equals("circle") ? cs / 2 : g.coverShape.equals("square") ? 0 : dp(24);
+        U.round(cover, rad);
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(cs, cs);
         cl.topMargin = dp(12);
         cl.bottomMargin = dp(18);
@@ -174,8 +175,16 @@ public class NowPlayingActivity extends Activity {
         prev.setOnClickListener(v -> {
             if (ctl != null) ctl.seekToPrevious();
         });
-        play = new Icon(this, Icon.PLAY, 0xFFFFFFFF, 0xFFFFFFFF);
-        play.setBackground(U.rect(g.primary, dp(40)));
+        int white = 0xFFFFFFFF;
+        play = new Icon(this, Icon.PLAY, white, white);
+        if (g.playBtn.equals("flat")) {
+            play.color = g.primary;
+            play.onColor = g.primary;
+        } else if (g.playBtn.equals("rounded")) {
+            play.setBackground(U.rect(g.primary, dp(22)));
+        } else {
+            play.setBackground(U.rect(g.primary, dp(40)));
+        }
         play.setOnClickListener(v -> {
             if (ctl == null) return;
             if (ctl.isPlaying()) ctl.pause();
@@ -192,13 +201,13 @@ public class NowPlayingActivity extends Activity {
             ctl.setRepeatMode(m == Player.REPEAT_MODE_OFF ? Player.REPEAT_MODE_ALL
                     : m == Player.REPEAT_MODE_ALL ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
         });
-        ctr.addView(shuffle, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        if (g.pShuffle) ctr.addView(shuffle, new LinearLayout.LayoutParams(dp(48), dp(48)));
         ctr.addView(prev, new LinearLayout.LayoutParams(dp(56), dp(56)));
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(80), dp(80));
         pl.setMargins(dp(8), 0, dp(8), 0);
         ctr.addView(play, pl);
         ctr.addView(next, new LinearLayout.LayoutParams(dp(56), dp(56)));
-        ctr.addView(repeat, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        if (g.pRepeat) ctr.addView(repeat, new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout.LayoutParams cr = new LinearLayout.LayoutParams(MP, WC);
         cr.topMargin = dp(10);
         root.addView(ctr, cr);
@@ -242,13 +251,15 @@ public class NowPlayingActivity extends Activity {
             Config.Track t = current();
             if (t != null) U.addToList(this, g, st, t);
         });
-        ex.addView(speedTv);
-        ex.addView(sl);
-        ex.addView(fav, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        ex.addView(add, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        LinearLayout.LayoutParams er = new LinearLayout.LayoutParams(MP, WC);
-        er.topMargin = dp(18);
-        root.addView(ex, er);
+        if (g.pSpeed) ex.addView(speedTv);
+        if (g.pSleep) ex.addView(sl);
+        if (g.pFav) ex.addView(fav, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        if (g.pAdd) ex.addView(add, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        if (ex.getChildCount() > 0) {
+            LinearLayout.LayoutParams er = new LinearLayout.LayoutParams(MP, WC);
+            er.topMargin = dp(18);
+            root.addView(ex, er);
+        }
         setContentView(root);
     }
 
