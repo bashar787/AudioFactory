@@ -1,319 +1,129 @@
 package com.audiofactory.poc
 
 import android.app.Activity
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.PackageInstaller
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
-import android.provider.Settings
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
+import android.view.Gravity
 import android.view.View
-import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
-import android.widget.TextView
-import com.android.apksig.ApkSigner
-import com.android.apksig.ApkVerifier
-import java.io.File
-import java.io.FileOutputStream
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.cert.X509Certificate
-import java.util.zip.CRC32
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import javax.security.auth.x500.X500Principal
+import android.widget.Toast
 
 class MainActivity : Activity() {
-    private val action = "com.audiofactory.poc.INSTALL_RESULT"
-    private val pickCode = 11
-    private lateinit var logView: TextView
-    private lateinit var pkgEdit: EditText
-    private lateinit var labelEdit: EditText
-    private lateinit var pickBtn: Button
-    private var audioUri: Uri? = null
-    private var audioName = ""
+    private lateinit var repo: Repo
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        root.setPadding(48, 160, 48, 48)
+        repo = Repo(this)
+    }
 
-        val t1 = TextView(this)
-        t1.text = "Package: com.audiofactory.<name>"
-        pkgEdit = EditText(this)
-        pkgEdit.setText("gen1")
-        val t2 = TextView(this)
-        t2.text = "App label"
-        labelEdit = EditText(this)
-        labelEdit.setText("Gen App")
-        pickBtn = Button(this)
-        pickBtn.text = "1) Pick an MP3 file"
-        val buildBtn = Button(this)
-        buildBtn.text = "2) Build + sign + install"
-        logView = TextView(this)
-        logView.textSize = 15f
-        logView.setTextIsSelectable(true)
+    override fun onResume() {
+        super.onResume()
+        Th.dark = getSharedPreferences("factory", MODE_PRIVATE).getBoolean("dark", true)
+        render()
+    }
 
-        root.addView(t1)
-        root.addView(pkgEdit)
-        root.addView(t2)
-        root.addView(labelEdit)
-        root.addView(pickBtn)
-        root.addView(buildBtn)
-        root.addView(logView)
+    private fun stat(label: String, value: String): LinearLayout {
+        val c = card()
+        c.gravity = Gravity.CENTER
+        c.addView(tv(value, 18f, Th.accent, true))
+        c.addView(tv(label, 11f, Th.sub))
+        return c
+    }
+
+    private fun render() {
+        window.statusBarColor = Th.bg
+        window.navigationBarColor = Th.bg
+        var f = 0
+        if (!Th.dark) {
+            f = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            if (Build.VERSION.SDK_INT >= 26) f = f or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+        window.decorView.systemUiVisibility = f
+
         val sv = ScrollView(this)
-        sv.addView(root)
-        setContentView(sv)
+        sv.setBackgroundColor(Th.bg)
+        sv.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        val col = vcol()
+        col.setPadding(dp(16), dp(36), dp(16), dp(24))
+        sv.addView(col)
 
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
-                when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)) {
-                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                        @Suppress("DEPRECATION")
-                        val conf = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                        if (conf != null) startActivity(conf)
-                    }
-                    PackageInstaller.STATUS_SUCCESS ->
-                        log("INSTALLED OK. Open the new app from the app drawer.")
-                    else ->
-                        log("Install result: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
-                }
-            }
+        val head = hrow()
+        head.addView(tv("مصنع التطبيقات الصوتية", 22f, Th.text, true), lp(w = 0, weight = 1f))
+        head.addView(btn(if (Th.dark) "الوضع الفاتح" else "الوضع الداكن", false) {
+            val d = !Th.dark
+            getSharedPreferences("factory", MODE_PRIVATE).edit().putBoolean("dark", d).apply()
+            Th.dark = d
+            render()
+        })
+        col.addView(head, lp())
+
+        val ps = repo.list()
+        var files = 0
+        var bytes = 0L
+        var built = 0
+        for (p in ps) {
+            files += p.tracks.size
+            bytes += repo.size(p)
+            built += p.builds
         }
-        val filter = IntentFilter(action)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(receiver, filter)
+        val r1 = hrow()
+        r1.addView(stat("المشاريع", ps.size.toString()), lp(w = 0, weight = 1f, e = dp(8)))
+        r1.addView(stat("التطبيقات المنشأة", built.toString()), lp(w = 0, weight = 1f, e = dp(8)))
+        r1.addView(stat("الملفات الصوتية", files.toString()), lp(w = 0, weight = 1f))
+        col.addView(r1, lp(t = dp(16)))
+        val r2 = hrow()
+        r2.addView(stat("حجم المشاريع", fmtSize(bytes)), lp(w = 0, weight = 1f, e = dp(8)))
+        r2.addView(stat("المساحة الحرة", fmtSize(filesDir.usableSpace)), lp(w = 0, weight = 1f))
+        col.addView(r2, lp(t = dp(8)))
+
+        col.addView(btn("إنشاء تطبيق جديد") {
+            askText("اسم التطبيق", "") { n ->
+                val p = repo.create(n)
+                startActivity(Intent(this, ProjectActivity::class.java).putExtra("id", p.id))
+            }
+        }, lp(t = dp(16)))
+
+        col.addView(tv("مشاريعي", 17f, Th.text, true), lp(t = dp(20), b = dp(6)))
+        if (ps.isEmpty()) {
+            col.addView(tv("لا توجد مشاريع بعد. ابدأ بإنشاء تطبيق جديد.", 14f, Th.sub), lp(t = dp(8)))
         }
-
-        pickBtn.setOnClickListener {
-            val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            i.addCategory(Intent.CATEGORY_OPENABLE)
-            i.type = "audio/*"
-            startActivityForResult(i, pickCode)
-        }
-
-        buildBtn.setOnClickListener {
-            val suffix = pkgEdit.text.toString().trim()
-            val label = labelEdit.text.toString().trim()
-            val uri = audioUri
-            if (!Regex("[a-z][a-z0-9]{1,15}").matches(suffix)) {
-                log("Package name must be 2-16 chars: a-z and 0-9, starting with a letter.")
-                return@setOnClickListener
+        for (p in ps) {
+            val c = card()
+            c.addView(tv(if (p.appName.isEmpty()) "بلا اسم" else p.appName, 17f, Th.text, true))
+            val sub = "${p.tracks.size} ملف · ${fmtSize(repo.size(p))} · بُني ${p.builds} مرة"
+            c.addView(tv(sub, 12f, Th.sub), lp(t = dp(2)))
+            c.addView(tv(p.pkg, 11f, Th.sub), lp(t = dp(2)))
+            c.setOnClickListener {
+                startActivity(Intent(this, ProjectActivity::class.java).putExtra("id", p.id))
             }
-            if (label.isEmpty()) {
-                log("Enter an app label.")
-                return@setOnClickListener
-            }
-            if (uri == null) {
-                log("Pick an audio file first.")
-                return@setOnClickListener
-            }
-            if (!packageManager.canRequestPackageInstalls()) {
-                log("Allow 'Install unknown apps' for this app in the screen that opens, then come back and press the button again.")
-                startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-                )
-                return@setOnClickListener
-            }
-            buildBtn.isEnabled = false
-            Thread {
-                buildAll(suffix, label, uri)
-                runOnUiThread { buildBtn.isEnabled = true }
-            }.start()
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == pickCode && resultCode == RESULT_OK) {
-            val u = data?.data ?: return
-            audioUri = u
-            var name = "audio"
-            var size = -1L
-            contentResolver.query(u, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val si = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (ni >= 0) name = c.getString(ni)
-                    if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
-                }
-            }
-            audioName = name
-            pickBtn.text = "Audio: $name (${size / 1024} KB)"
-        }
-    }
-
-    private fun log(s: String) {
-        runOnUiThread { logView.append(s + "\n\n") }
-    }
-
-    private fun signerConfig(alias: String): ApkSigner.SignerConfig {
-        val ks = KeyStore.getInstance("AndroidKeyStore")
-        ks.load(null)
-        if (!ks.containsAlias(alias)) {
-            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
-            kpg.initialize(
-                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                    .setDigests(KeyProperties.DIGEST_SHA256)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
-                    .setKeySize(2048)
-                    .setCertificateSubject(X500Principal("CN=$alias"))
-                    .build()
-            )
-            kpg.generateKeyPair()
-        }
-        val key = ks.getKey(alias, null) as PrivateKey
-        val chain = ks.getCertificateChain(alias).map { it as X509Certificate }
-        return ApkSigner.SignerConfig.Builder("CERT", key, chain).build()
-    }
-
-    private fun buildAll(suffix: String, label: String, uri: Uri) {
-        val tmp = File(filesDir, "audio-tmp.bin")
-        val tf = File(filesDir, "template.apk")
-        val unsigned = File(filesDir, "gen-unsigned.apk")
-        val signed = File(filesDir, "gen-signed.apk")
-        try {
-            val pkg = "com.audiofactory.$suffix"
-            val prefs = getSharedPreferences("poc", MODE_PRIVATE)
-            val vc = prefs.getInt("vc_$pkg", 0) + 1
-            tmp.delete()
-            tf.delete()
-            unsigned.delete()
-            signed.delete()
-
-            log("1) Copying audio and computing checksum")
-            val crc = CRC32()
-            val ins = contentResolver.openInputStream(uri)
-            if (ins == null) {
-                log("FAILED: cannot open the audio file")
-                return
-            }
-            ins.use { input ->
-                FileOutputStream(tmp).use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        crc.update(buf, 0, n)
-                    }
-                }
-            }
-            val audioSize = tmp.length()
-            val need = audioSize * 3 + 8L * 1024 * 1024
-            if (filesDir.usableSpace < need) {
-                log("FAILED: not enough free space. Need about ${need / 1048576} MB.")
-                return
-            }
-            log("   Audio: $audioName, ${audioSize / 1024} KB")
-
-            log("2) Patching the template's own manifest for $pkg version $vc")
-            assets.open("template.apk").use { i ->
-                tf.outputStream().use { o -> i.copyTo(o) }
-            }
-            var mfBytes: ByteArray? = null
-            ZipFile(tf).use { z ->
-                val me = z.getEntry("AndroidManifest.xml")
-                if (me != null) mfBytes = z.getInputStream(me).use { it.readBytes() }
-            }
-            val src = mfBytes
-            if (src == null) {
-                log("FAILED: no manifest in the template")
-                return
-            }
-            val pr = ManifestPatcher.patch(src, pkg, label, vc, "1.$vc")
-            log("   ${pr.oldPackage} -> $pkg, strings changed: ${pr.changed}")
-
-            val cfg = "Built on-device by Audio App Factory\nversion $vc\ndevice ${Build.MODEL}\naudio $audioName (${audioSize / 1024} KB)\ntime ${java.util.Date()}"
-            var copied = 0
-            var dexBytes = 0L
-            var arscKb = -1L
-            AlignedZip(unsigned).use { out ->
-                out.addDeflated("AndroidManifest.xml") { it.write(pr.bytes) }
-                ZipFile(tf).use { z ->
-                    for (e in z.entries().asSequence()) {
-                        val n = e.name
-                        if (e.isDirectory || n == "AndroidManifest.xml" || n.startsWith("META-INF/")) continue
-                        if (e.method == ZipEntry.STORED) {
-                            out.addStored(n, e.size, e.crc) { o -> z.getInputStream(e).use { it.copyTo(o) } }
-                        } else {
-                            out.addDeflated(n) { o -> z.getInputStream(e).use { it.copyTo(o) } }
+            c.setOnLongClickListener {
+                val pm = PopupMenu(this, c)
+                pm.menu.add(0, 1, 0, "فتح")
+                pm.menu.add(0, 2, 1, "نسخ المشروع")
+                pm.menu.add(0, 3, 2, "حذف")
+                pm.setOnMenuItemClickListener { mi ->
+                    when (mi.itemId) {
+                        1 -> startActivity(Intent(this, ProjectActivity::class.java).putExtra("id", p.id))
+                        2 -> {
+                            if (repo.duplicate(p.id) != null) render()
+                            else Toast.makeText(this, "تعذّر النسخ", Toast.LENGTH_SHORT).show()
                         }
-                        copied++
-                        if (n.endsWith(".dex")) dexBytes += e.size
-                        if (n == "resources.arsc") arscKb = e.size / 1024
+                        3 -> confirm("حذف المشروع «${p.appName}» وكل ملفاته ومفتاح توقيعه؟ لن تستطيع بعدها تحديث تطبيقاته المثبّتة.") {
+                            repo.delete(p.id)
+                            render()
+                        }
                     }
+                    true
                 }
-                out.addDeflated("assets/config.txt") { it.write(cfg.toByteArray()) }
-                out.addStored("assets/audio/track.mp3", audioSize, crc.value) { o ->
-                    tmp.inputStream().use { it.copyTo(o) }
-                }
+                pm.show()
+                true
             }
-            tmp.delete()
-            tf.delete()
-            log("3) Unsigned APK: ${unsigned.length() / 1024} KB. Copied $copied template files; code ${dexBytes / 1024} KB; resources.arsc ${if (arscKb >= 0) "$arscKb KB" else "MISSING"}")
-            if (dexBytes == 0L) {
-                log("FAILED: no code found in the template")
-                return
-            }
-
-            log("4) Signing (v2) with this app's own key")
-            ApkSigner.Builder(listOf(signerConfig("audiofactory_$suffix")))
-                .setInputApk(unsigned)
-                .setOutputApk(signed)
-                .setMinSdkVersion(24)
-                .setV1SigningEnabled(false)
-                .setV2SigningEnabled(true)
-                .setV3SigningEnabled(false)
-                .build()
-                .sign()
-            unsigned.delete()
-
-            val res = ApkVerifier.Builder(signed).setMinCheckedPlatformVersion(24).build().verify()
-            log("5) Signed APK: ${signed.length() / 1024} KB. Verify: ok=${res.isVerified} v2=${res.isVerifiedUsingV2Scheme}")
-            res.errors.forEach { log("ERR: $it") }
-            if (!res.isVerified) return
-
-            prefs.edit().putInt("vc_$pkg", vc).apply()
-            log("6) Installing... confirm the system dialogs")
-            install(signed)
-        } catch (t: Throwable) {
-            log("FAILED: $t\n" + t.stackTrace.take(6).joinToString("\n"))
-        } finally {
-            tmp.delete()
-            tf.delete()
+            col.addView(c, lp(t = dp(8)))
         }
-    }
-
-    private fun install(file: File) {
-        val pi = packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        val id = pi.createSession(params)
-        pi.openSession(id).use { s ->
-            s.openWrite("gen.apk", 0, file.length()).use { out ->
-                file.inputStream().use { it.copyTo(out) }
-                s.fsync(out)
-            }
-            val intent = Intent(action).setPackage(packageName)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val pend = PendingIntent.getBroadcast(this, id, intent, flags)
-            s.commit(pend.intentSender)
-        }
+        col.addView(tv("اضغط مطوّلاً على المشروع للنسخ أو الحذف", 12f, Th.sub), lp(t = dp(12)))
+        setContentView(sv)
     }
 }
